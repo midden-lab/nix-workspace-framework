@@ -95,6 +95,35 @@ Line by line:
 4. **`WS_ZSH_DIR`** tells hooks.zsh where to find this project's `*.zsh` extras.
 5. **Dynamic exports** go last, anchored to `$WS_PROJECT_ROOT`. Static vars belong in shell.nix's `env` argument instead; never export `NIX_SHELL_NAME` here — the devShell sets it.
 
+## Nested project repos and `.envrc.local`
+
+The workspace-repo envrc above (`WS_PROJECT_ROOT`, `use flake`, `WS_ZSH_DIR`) lives in your *workspace* repo and is what a project's one-line shim `.envrc` sources. It's not the only `.envrc` a project can have.
+
+direnv trusts each `.envrc` file individually, by directory — trust is not inherited from a parent. If a project repo contains its own nested subdirectory that also carries a `.envrc` (for a subproject, a sub-package, a vendored tool directory — anything with its own tooling needs), direnv evaluates and blocks *that* file separately the first time you `cd` into it, even though the parent directory's `.envrc` is already allowed:
+
+```
+direnv: error /path/to/project/subdir/.envrc is blocked. Run `direnv allow` to approve its content
+```
+
+This is expected, not a framework bug — it's direnv's security model working as designed, and it's worth understanding before you `direnv allow` a file you didn't write yourself: read it first, since `direnv allow` executes arbitrary shell.
+
+If you're architecting a project repo (or a subdirectory within one) that wants its own checked-in, team-shared env vars — separate from the workspace repo's per-project envrc — with a personal escape hatch for anyone who needs a different value locally, the convention is:
+
+```bash
+# Repo-constant values, team-shared and checked in. Set outright, not with
+# a ${VAR:-default} fallback — a default loses to a stale value some other
+# tool or shell profile already exported, silently. Setting it outright
+# means this file's value always wins unless something after it overrides
+# it on purpose.
+export SOME_TEAM_CONSTANT="value"
+
+# Sourced last so a personal override always wins. Gitignored — never
+# commit .envrc.local itself, only this line that loads it.
+source_env_if_exists .envrc.local
+```
+
+`.envrc.local` should be in the directory's `.gitignore`. Anyone who needs a different value for themselves adds it there — nothing about the checked-in `.envrc` needs to change, and nobody else's environment is affected. `source_env_if_exists` is in direnv's standard library (its documented example uses `.envrc.private`; the filename is a convention). A file loaded this way is not checked by direnv's security framework, so `.envrc.local` runs without its own `direnv allow`. This composes fine with `use flake` and the workspace-repo conventions above, whether the `.envrc` that loads `.envrc.local` is the project's top-level one or one nested in a subdirectory.
+
 ## The stable API
 
 `mkWorkspaceShell` is called in two stages:
