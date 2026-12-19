@@ -8,6 +8,12 @@ A private, per-project dev-environment workspace built on [nix-workspace-framewo
 
 This repo is typically private — project envrcs often carry env vars you don't want public. Keep it that way.
 
+## Purpose and Isolation
+
+This repo is the single place where this machine's development environments are declared. The machine itself carries only the framework's device contract: Nix with its shell loader, direnv and nix-direnv in the Nix profile, the direnv config, one `source .../hooks.zsh` line in `~/.zshrc`, and a one-line shim per project repo. Everything else lives here.
+
+Each project shell is **semi-isolated**: its packages, env vars, aliases and functions are active only inside the project and are unloaded on leaving. `$HOME`, credential stores, the Nix store and tools installed outside Nix are shared by every project. It is not a sandbox. To keep a tool's per-user state apart between projects, point the tool at a per-project or per-identity config location from the envrc (for example `KUBECONFIG`, or the tool's config-dir variable).
+
 ## Layout
 
 - `flake.nix` — one devShell per project; inputs `nixpkgs` + `framework`, both pinned in `flake.lock`
@@ -16,6 +22,13 @@ This repo is typically private — project envrcs often carry env vars you don't
 - `<project>/shell.nix` — declarative call: `{ pkgs, mkWorkspaceShell }: mkWorkspaceShell { name, zdotdir, greeting, packages, env, versionChecks }`
 - `<project>/envrc` — direnv logic: `WS_PROJECT_ROOT="$OLDPWD"` capture first, then `use flake "$NIX_WORKSPACE_ROOT#<attr>"`, `WS_ZSH_DIR`, and dynamic exports
 - `<project>/*.zsh` — team-shareable aliases and functions, e.g. `extras.zsh` (optional; every `*.zsh` is sourced)
+
+## Boundary Rules
+
+- **Declare, don't hand-install.** Anything this workspace needs on the machine beyond the device contract is declared here: project tools in `<project>/shell.nix`, shared tools in `common.nix`, tools needed outside any project as this flake's `packages`, added to the Nix profile from this repo. Never install a second copy of a tool the devShells provide (a system package manager copy can shadow the devShell's on `PATH`).
+- **List every piece of machine state.** If a change needs a file, link, profile entry or dotfile line outside this repo, add it to the README's machine-setup section in the same change, so a new machine can be rebuilt from the repo and that list alone.
+- **Never edit the framework from here.** `hooks.zsh` is generated (`nix run .#sync-hooks`); generic improvements go to the framework repo and arrive through `nix flake update framework`.
+- **Secrets never enter this repo.** Flake evaluation copies every tracked file, including uncommitted edits to tracked files, into the Nix store.
 
 ## Working Rules
 
