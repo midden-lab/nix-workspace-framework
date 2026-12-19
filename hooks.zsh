@@ -69,6 +69,21 @@ zmodload -F zsh/stat b:zstat 2>/dev/null
 
 typeset -gA _ws_banner_shown
 typeset -g _ws_extras_dir="" _ws_extras_sig=""
+# Names the current project's extras created (aliases of each kind and
+# functions), so they can be removed when you switch or leave projects.
+# Kept across a re-source of this file.
+typeset -ga _ws_def_aliases _ws_def_galiases _ws_def_saliases _ws_def_functions
+
+# Remove what the last-sourced extras defined. Only names they created
+# are tracked; a name that already existed (e.g. from ~/.zshrc) and was
+# redefined by extras is left alone.
+_ws_unload_extras() {
+  (( $#_ws_def_aliases ))   && unalias -- $_ws_def_aliases 2>/dev/null
+  (( $#_ws_def_galiases ))  && unalias -- $_ws_def_galiases 2>/dev/null
+  (( $#_ws_def_saliases ))  && unalias -s -- $_ws_def_saliases 2>/dev/null
+  (( $#_ws_def_functions )) && unfunction -- $_ws_def_functions 2>/dev/null
+  _ws_def_aliases=() _ws_def_galiases=() _ws_def_saliases=() _ws_def_functions=()
+}
 
 # mtime+size signature of "$1"/*.zsh in REPLY, so edits re-source on the
 # next prompt. Degrades gracefully if zsh/stat is unavailable: signature
@@ -89,7 +104,10 @@ _ws_extras_signature() {
 # localoptions, which would also revert options set by sourced extras.
 _direnv_ws_extras() {
   if [[ -z "${WS_ZSH_DIR-}" || ! -d "${WS_ZSH_DIR-}" ]]; then
-    _ws_extras_dir=""   # left the project: next entry re-sources
+    if [[ -n "$_ws_extras_dir" ]]; then
+      _ws_unload_extras   # left the project: drop its definitions
+      _ws_extras_dir=""   # next entry re-sources
+    fi
     return 0
   fi
   local REPLY sig
@@ -97,10 +115,20 @@ _direnv_ws_extras() {
   if [[ "$WS_ZSH_DIR" != "$_ws_extras_dir" || "$sig" != "$_ws_extras_sig" ]]; then
     _ws_extras_dir="$WS_ZSH_DIR"
     _ws_extras_sig="$sig"
+    # Drop the previous project's (or this file's previous) definitions
+    # first, so e.g. an old alias cannot break a same-named function here.
+    _ws_unload_extras
+    local -a _ws_a0 _ws_g0 _ws_s0 _ws_f0 _ws_a1 _ws_g1 _ws_s1 _ws_f1
+    _ws_a0=(${(k)aliases}) _ws_g0=(${(k)galiases})
+    _ws_s0=(${(k)saliases}) _ws_f0=(${(k)functions})
     local f
     for f in "$WS_ZSH_DIR"/*.zsh(N); do
       source "$f"
     done
+    _ws_a1=(${(k)aliases}) _ws_g1=(${(k)galiases})
+    _ws_s1=(${(k)saliases}) _ws_f1=(${(k)functions})
+    _ws_def_aliases=(${_ws_a1:|_ws_a0}) _ws_def_galiases=(${_ws_g1:|_ws_g0})
+    _ws_def_saliases=(${_ws_s1:|_ws_s0}) _ws_def_functions=(${_ws_f1:|_ws_f0})
   fi
 
   [[ -n "${_ws_banner_shown[$WS_ZSH_DIR]-}" ]] && return 0

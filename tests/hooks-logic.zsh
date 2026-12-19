@@ -99,6 +99,34 @@ grep -qF '(cd "' $TMPDIR/err2 \
 _direnv_ws_extras 2> $TMPDIR/err3
 [[ ! -s $TMPDIR/err3 ]] || fail "drift warning repeated within a session"
 
+# --- unload: switching projects drops the previous project's definitions ---
+# A's alias `tf` must not break B's function `tf` (or anything after it),
+# and leaving a project removes what its extras defined.
+proje=$TMPDIR/proje projf=$TMPDIR/projf; mkdir -p $proje $projf
+print -r -- "alias tf='echo a'; alias -g GG='| head'; alias -s txt=cat" > $proje/e.zsh
+print -r -- 'tf() { print b }; bonly() { : }' > $projf/f.zsh
+export WS_ZSH_DIR=$proje
+_direnv_ws_extras 2>/dev/null
+(( $+aliases[tf] && $+galiases[GG] && $+saliases[txt] )) || fail "A's aliases not defined"
+export WS_ZSH_DIR=$projf
+_direnv_ws_extras 2> $TMPDIR/err7 || fail "switching A->B failed: $(<$TMPDIR/err7)"
+(( ! $+aliases[tf] )) || fail "A's alias tf survived the switch to B"
+(( $+functions[tf] && $+functions[bonly] )) \
+  || fail "B's functions not all defined after A->B: $(<$TMPDIR/err7)"
+(( ! $+galiases[GG] && ! $+saliases[txt] )) || fail "A's global/suffix aliases survived the switch"
+WS_ZSH_DIR=""
+_direnv_ws_extras
+(( ! $+functions[tf] && ! $+functions[bonly] )) || fail "B's functions survived leaving the project"
+# A user's own definition that predates the extras is left alone.
+alias keepme='echo mine'
+print -r -- "alias keepme='echo proj'" >> $proje/e.zsh
+export WS_ZSH_DIR=$proje
+_direnv_ws_extras 2>/dev/null
+WS_ZSH_DIR=""
+_direnv_ws_extras
+(( $+aliases[keepme] )) || fail "pre-existing alias removed on leave"
+(( ! $+aliases[tf] && ! $+galiases[GG] && ! $+saliases[txt] )) || fail "A's aliases survived leaving"
+
 # --- nounset: both hooks must survive `setopt nounset` ---
 # Outside a project (variables unset) ...
 ( setopt nounset
