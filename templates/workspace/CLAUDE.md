@@ -15,17 +15,19 @@ This repo is typically private — project envrcs often carry env vars you don't
 - `hooks.zsh` — GENERATED from the framework's canonical copy via `nix run .#sync-hooks`; never hand-edit it (project shells warn once per session when it drifts from the pinned framework)
 - `<project>/shell.nix` — declarative call: `{ pkgs, mkWorkspaceShell }: mkWorkspaceShell { name, zdotdir, greeting, packages, env, versionChecks }`
 - `<project>/envrc` — direnv logic: `WS_PROJECT_ROOT="$OLDPWD"` capture first, then `use flake "$NIX_WORKSPACE_ROOT#<attr>"`, `WS_ZSH_DIR`, and dynamic exports
-- `<project>/extras.zsh` / `profile.zsh` / `.zshrc` — team-shareable aliases / shell functions / manual-fallback entrypoint (all optional)
+- `<project>/*.zsh` — team-shareable aliases and functions, e.g. `extras.zsh` (optional; every `*.zsh` is sourced)
 
 ## Working Rules
+
+- Trust: `direnv allow` on a project shim trusts this whole repo; later changes here run without a new allow, so review what you pull
 
 - **Flake source = git tree**: `git add` any new or renamed file before `nix develop` or `use flake` can see it — the most common "why doesn't Nix see my file" trap
 - After changing a `shell.nix` or `flake.nix`: verify with `nix develop .#<attr> --command versions`, then `direnv reload` inside the project to refresh the nix-direnv cache
 - Env var placement: static vars → the `env` argument in shell.nix; dynamic/project-anchored vars → the envrc (anchored to `$WS_PROJECT_ROOT`, e.g. `export KUBECONFIG="$WS_PROJECT_ROOT/.kube/config"`); `NIX_SHELL_NAME` is set by the devShell — never export it from an envrc
-- Never hardcode this repo's path in envrc/zsh files — use `$NIX_WORKSPACE_ROOT` (exported by hooks.zsh; envrc files self-locate as a fallback). The only allowed hardcoded paths: the one-line project shims and the `source .../hooks.zsh` line in `~/.zshrc`
-- Secrets and personal config (accounts, tokens, hostnames) stay in `$HOME` files, never committed here; `extras.zsh` must be team-shareable. Not just repo hygiene: project dirs are copied into the Nix store (`zdotdir`), which is world-readable on multi-user Nix installs — a secret in a project dir leaks to every local user even if it's never committed
+- Never hardcode this repo's path in envrc/zsh files — use `$NIX_WORKSPACE_ROOT` (exported by hooks.zsh; envrc files always self-locate it). The only allowed hardcoded paths: the one-line project shims and the `source .../hooks.zsh` line in `~/.zshrc`
+- Secrets and personal config (accounts, tokens, hostnames) stay in `$HOME` files, never committed here; `extras.zsh` must be team-shareable. Not just repo hygiene: flake evaluation copies every tracked file here into the Nix store, which is world-readable on multi-user Nix installs. Personal values go in the envrc's personal file under `~/.config/nix-workspace/`
 - devShell attr names can't contain dots: directory `my.project` → attr `my-project`
-- `extras.zsh`/`profile.zsh` re-source automatically on the next prompt after an edit or on re-entering the project — keep them idempotent (aliases/functions only, no one-shot side effects). Definitions persist after leaving a project (zsh has no unload channel); `exec zsh` resets
+- `*.zsh` extras re-source automatically on the next prompt after an edit or on re-entering the project — keep them idempotent (aliases/functions only, no one-shot side effects). Aliases and functions they create are removed when you leave or switch projects; variables need `typeset -g`
 - New project: copy `example/` and follow its README; register the devShell in `flake.nix`; `git add` everything
 
 ## Updating

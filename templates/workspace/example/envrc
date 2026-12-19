@@ -1,16 +1,26 @@
 # Project repo root. direnv evaluates the top-level .envrc in the project
 # directory; source_env then pushd's here, leaving the project dir in
-# OLDPWD. Capture it before anything else can change directories.
+# OLDPWD. Capture it before anything else can change directories. This
+# needs the project's .envrc to be the one-line `source_env` shim, not a
+# symlink to this file.
 export WS_PROJECT_ROOT="$OLDPWD"
 
-# Self-locate the workspace root (one level up from this file) so no
-# absolute repo path is hardcoded anywhere but the project shim.
-NIX_WORKSPACE_ROOT="${NIX_WORKSPACE_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
-export NIX_WORKSPACE_ROOT
+# Workspace root, always derived from this file's own location, so a
+# value inherited from another workspace's hooks.zsh can never point this
+# project at the wrong flake.
+export NIX_WORKSPACE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 use flake "$NIX_WORKSPACE_ROOT#example"
 
 export WS_ZSH_DIR="$NIX_WORKSPACE_ROOT/example"
 
-# Dynamic, project-anchored exports go here, e.g.:
+# Dynamic, project-anchored exports go here, e.g. (gitignore .kube/ in
+# the project repo if you do this):
 # export KUBECONFIG="$WS_PROJECT_ROOT/.kube/config"
+
+# Personal values (accounts, hosts) that must never be committed: an
+# optional file outside the repo, per workspace and project. watch_file
+# makes a file created later load without `direnv reload`.
+personal="$HOME/.config/nix-workspace/$(basename "$NIX_WORKSPACE_ROOT")/example.envrc"
+watch_file "$personal"
+source_env_if_exists "$personal"

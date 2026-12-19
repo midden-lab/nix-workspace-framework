@@ -5,7 +5,7 @@
   # itself always takes `pkgs` from the consumer. Consumers who want to
   # avoid a second nixpkgs in their lock can set
   # `inputs.framework.inputs.nixpkgs.follows = "nixpkgs"`.
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/c4013e501c048ae7c4a8940c92837636042bf6c3";
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
 
   outputs = { self, nixpkgs }: {
     # The workspace shell builder. Called from a consumer flake as:
@@ -25,6 +25,10 @@
           echo "sync-hooks: run this from the workspace repo root (no flake.nix here)" >&2
           exit 1
         fi
+        # Show what changes before it takes effect in new shells.
+        if [ -f ./hooks.zsh ] && ! ${pkgs.diffutils}/bin/cmp -s ${./hooks.zsh} ./hooks.zsh; then
+          ${pkgs.diffutils}/bin/diff -u ./hooks.zsh ${./hooks.zsh} || true
+        fi
         install -m 644 ${./hooks.zsh} ./hooks.zsh
         echo "hooks.zsh synced from the pinned framework — review and commit it."
       ''}";
@@ -39,7 +43,7 @@
 
     # Regression suite: `nix flake check` (see tests/checks.nix).
     checks = nixpkgs.lib.genAttrs
-      [ "aarch64-darwin" "x86_64-darwin" "aarch64-linux" "x86_64-linux" ]
+      [ "aarch64-darwin" "aarch64-linux" "x86_64-linux" ]
       (system: import ./tests/checks.nix {
         pkgs = import nixpkgs { inherit system; };
         framework = self;

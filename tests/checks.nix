@@ -8,30 +8,34 @@ let
   mkW = framework.lib.mkWorkspaceShell { inherit pkgs; common = { packages = [ ]; }; };
   base = { name = "t"; zdotdir = ../templates/workspace/example; greeting = "greeting"; };
 
-  # Forcing any attribute of the result triggers the reserved-key guard.
+  # Forcing any attribute of the result triggers nixpkgs' env collision check.
   throwsOn = key:
     !(builtins.tryEval (builtins.seq (mkW (base // { env = { ${key} = "x"; }; })).name true)).success;
 
-  reserved = [ "packages" "shellHook" "NIX_SHELL_NAME" "NIX_WS_FRAMEWORK_HOOKS" ];
+  # Attributes the shell sets itself; nixpkgs must reject them in `env`.
+  reserved = [ "NIX_SHELL_NAME" "NIX_WS_FRAMEWORK_HOOKS" "WS_ZSH_DIR" "shellHook" ];
 
   plain = mkW (base // { env = { TEST_VAR = "yes"; }; });
 
   apiOk =
-    lib.all (k: lib.assertMsg (throwsOn k) "env.${k} must be rejected by the reserved-key guard") reserved
+    lib.all (k: lib.assertMsg (throwsOn k) "env.${k} must be rejected (collides with a shell attribute)") reserved
     # Issue #3: env is passed through mkDerivation's own `env` argument
     # rather than merged into the top-level attrset, so a collision with
-    # *any* current or future mkShell/mkDerivation attribute throws —
-    # not just the ones on our reservedKeys list. `name` is not reserved
-    # by us; this is exactly the bug (silent derivation rename) issue #3
+    # *any* current or future mkShell/mkDerivation attribute throws.
+    # `name` is exactly the bug (silent derivation rename) issue #3
     # reported.
     && lib.assertMsg (throwsOn "name")
-      "env.name (an unreserved but real mkDerivation attribute) must also be rejected"
+      "env.name (a real mkDerivation attribute) must also be rejected"
     && lib.assertMsg (plain.TEST_VAR == "yes")
       "plain env vars must pass through to the shell"
     && lib.assertMsg (plain.NIX_SHELL_NAME == "t")
       "NIX_SHELL_NAME must equal the project name"
     && lib.assertMsg (lib.hasSuffix "hooks.zsh" plain.NIX_WS_FRAMEWORK_HOOKS)
       "NIX_WS_FRAMEWORK_HOOKS must point at the canonical hooks.zsh"
+    && lib.assertMsg (lib.hasSuffix "-example" plain.WS_ZSH_DIR)
+      "WS_ZSH_DIR must default to the store copy of the project dir (zdotdir)"
+    && lib.assertMsg (plain.shellHook == "")
+      "the shell must have no shellHook (no exec into zsh on the manual path)"
     && lib.assertMsg (builtins.tryEval (builtins.seq (mkW base).name true)).success
       "the minimal call (defaulted packages/env/versionChecks) must evaluate";
 
@@ -82,7 +86,6 @@ in
 
   zsh-syntax = pkgs.runCommand "zsh-syntax" { nativeBuildInputs = [ pkgs.zsh ]; } ''
     zsh -n ${../hooks.zsh}
-    zsh -n ${../templates/workspace/example/.zshrc}
     touch $out
   '';
 }

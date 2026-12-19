@@ -45,6 +45,38 @@ NIX_SHELL_NAME=""
 _nix_direnv_prompt
 [[ $PROMPT == "$base" ]] || fail "%c-less base not restored: got '$PROMPT'"
 
+# --- prompt marker: later PROMPT changes are kept (venv-style prefix) ---
+base='%c > '
+PROMPT=$base
+NIX_SHELL_NAME=proj
+_nix_direnv_prompt
+PROMPT="(venv) $PROMPT"          # something else prefixes the live prompt
+_nix_direnv_prompt
+[[ $PROMPT == "(venv) nix-shell ${_nix_marker_char} %c > " ]] \
+  || fail "venv prefix lost or marker doubled: got '$PROMPT'"
+NIX_SHELL_NAME=""
+_nix_direnv_prompt
+[[ $PROMPT == "(venv) %c > " ]] || fail "venv prefix lost on leaving: got '$PROMPT'"
+
+# --- prompt marker: a restored PROMPT carrying another project's marker ---
+base='u@h > '
+PROMPT=$base
+NIX_SHELL_NAME=A
+_nix_direnv_prompt
+saved=$PROMPT                    # a venv saves this when activated in A
+PROMPT="(venv) $PROMPT"
+_nix_direnv_prompt
+NIX_SHELL_NAME=""
+_nix_direnv_prompt               # leave A
+PROMPT=$saved                    # deactivate restores the A-marked prompt
+NIX_SHELL_NAME=B
+_nix_direnv_prompt
+[[ $PROMPT == "%B%F{cyan}${_nix_marker_char} B%f%b u@h > " ]] \
+  || fail "stale marker from A after deactivate: got '$PROMPT'"
+NIX_SHELL_NAME=""
+_nix_direnv_prompt
+[[ $PROMPT == "$base" ]] || fail "base not restored after deactivate: got '$PROMPT'"
+
 # --- extras: no-op without WS_ZSH_DIR ---
 WS_ZSH_DIR=""
 _direnv_ws_extras || fail "no-op call failed without WS_ZSH_DIR"
@@ -93,8 +125,90 @@ _direnv_ws_extras 2> $TMPDIR/err2
 [[ ${_extras_c:-0} == 1 ]] || fail "extras not sourced for third workspace"
 grep -q "differs from the pinned framework" $TMPDIR/err2 \
   || fail "drift warning missing after local edit (stderr: $(<$TMPDIR/err2))"
+# The advice must run sync-hooks from the workspace root, not the current dir.
+grep -qF '(cd "' $TMPDIR/err2 \
+  || fail "drift advice does not cd into the workspace: $(<$TMPDIR/err2)"
 _direnv_ws_extras 2> $TMPDIR/err3
 [[ ! -s $TMPDIR/err3 ]] || fail "drift warning repeated within a session"
+
+# --- banner: `versions` runs once per project per session ---
+vbin=$TMPDIR/vbin; mkdir -p $vbin
+print -r -- '#!/bin/sh
+echo "$WS_ZSH_DIR" >> "$VCOUNT"' > $vbin/versions
+chmod +x $vbin/versions
+export VCOUNT=$TMPDIR/vcount; : > $VCOUNT
+path=($vbin $path); rehash
+projg=$TMPDIR/projg projh=$TMPDIR/projh; mkdir -p $projg $projh
+print -r -- ':' > $projg/g.zsh; print -r -- ':' > $projh/h.zsh
+for d in $projg $projg $projg $projh $projg $projh; do
+  export WS_ZSH_DIR=$d
+  _direnv_ws_extras 2>/dev/null
+done
+[[ $(grep -c . $VCOUNT) == 2 ]] || fail "banner count: expected 2 (once per project), got $(grep -c . $VCOUNT)"
+[[ $(grep -cx -- "$projg" $VCOUNT) == 1 && $(grep -cx -- "$projh" $VCOUNT) == 1 ]] \
+  || fail "banner not once per project: $(<$VCOUNT)"
+path=(${path:#$vbin}); rehash
+
+# --- unload: switching projects drops the previous project's definitions ---
+# A's alias `tf` must not break B's function `tf` (or anything after it),
+# and leaving a project removes what its extras defined.
+proje=$TMPDIR/proje projf=$TMPDIR/projf; mkdir -p $proje $projf
+print -r -- "alias tf='echo a'; alias -g GG='| head'; alias -s txt=cat" > $proje/e.zsh
+print -r -- 'tf() { print b }; bonly() { : }' > $projf/f.zsh
+export WS_ZSH_DIR=$proje
+_direnv_ws_extras 2>/dev/null
+(( $+aliases[tf] && $+galiases[GG] && $+saliases[txt] )) || fail "A's aliases not defined"
+export WS_ZSH_DIR=$projf
+_direnv_ws_extras 2> $TMPDIR/err7 || fail "switching A->B failed: $(<$TMPDIR/err7)"
+(( ! $+aliases[tf] )) || fail "A's alias tf survived the switch to B"
+(( $+functions[tf] && $+functions[bonly] )) \
+  || fail "B's functions not all defined after A->B: $(<$TMPDIR/err7)"
+(( ! $+galiases[GG] && ! $+saliases[txt] )) || fail "A's global/suffix aliases survived the switch"
+WS_ZSH_DIR=""
+_direnv_ws_extras
+(( ! $+functions[tf] && ! $+functions[bonly] )) || fail "B's functions survived leaving the project"
+# A user's own definition that predates the extras is left alone.
+alias keepme='echo mine'
+print -r -- "alias keepme='echo proj'" >> $proje/e.zsh
+export WS_ZSH_DIR=$proje
+_direnv_ws_extras 2>/dev/null
+WS_ZSH_DIR=""
+_direnv_ws_extras
+(( $+aliases[keepme] )) || fail "pre-existing alias removed on leave"
+(( ! $+aliases[tf] && ! $+galiases[GG] && ! $+saliases[txt] )) || fail "A's aliases survived leaving"
+
+# --- nounset: both hooks must survive `setopt nounset` ---
+# Outside a project (variables unset) ...
+( setopt nounset
+  unset NIX_SHELL_NAME WS_ZSH_DIR NIX_WS_FRAMEWORK_HOOKS
+  _nix_direnv_prompt && _direnv_ws_extras ) 2> $TMPDIR/err4 \
+  || fail "hooks fail under nounset outside a project: $(<$TMPDIR/err4)"
+# ... and inside a fresh project, taking the banner and drift paths, with
+# and without the framework hooks export.
+projd=$TMPDIR/projd; mkdir -p $projd; print -r -- ':' > $projd/d.zsh
+( setopt nounset
+  NIX_SHELL_NAME=proj WS_ZSH_DIR=$projd NIX_WS_FRAMEWORK_HOOKS=$CANONICAL
+  _nix_direnv_prompt && _direnv_ws_extras ) 2> $TMPDIR/err5 \
+  || fail "hooks fail under nounset in a project: $(<$TMPDIR/err5)"
+( setopt nounset
+  unset NIX_WS_FRAMEWORK_HOOKS; NIX_SHELL_NAME=proj WS_ZSH_DIR=$projd
+  _nix_direnv_prompt && _direnv_ws_extras ) 2> $TMPDIR/err6 \
+  || fail "hooks fail under nounset without the hooks export: $(<$TMPDIR/err6)"
+
+# --- re-sourcing hooks.zsh inside a project keeps a single marker ---
+base='%c > '
+PROMPT=$base
+_nix_base_prompt=""
+NIX_SHELL_NAME=proj
+_nix_direnv_prompt
+source $ws/hooks.zsh
+_nix_direnv_prompt
+_nix_direnv_prompt
+[[ $PROMPT == "nix-shell ${_nix_marker_char} %c > " ]] \
+  || fail "marker doubled after re-source: got '$PROMPT'"
+NIX_SHELL_NAME=""
+_nix_direnv_prompt
+[[ $PROMPT == "$base" ]] || fail "base lost after re-source: got '$PROMPT'"
 
 # --- missing direnv: sourcing must warn, not die with command-not-found ---
 zshbin=${commands[zsh]}

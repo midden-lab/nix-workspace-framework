@@ -56,9 +56,8 @@ your workspace repo (private)
 └── <project>/
     ├── shell.nix                  declarative mkWorkspaceShell call
     ├── envrc                      direnv logic (use flake, exports)
-    ├── extras.zsh                 team-shareable aliases (optional)
-    ├── profile.zsh                shell functions direnv can't deliver (optional)
-    ├── .zshrc                     ZDOTDIR entrypoint for manual nix develop (optional)
+    ├── *.zsh                      team-shareable aliases and functions (optional;
+    │                              every *.zsh here is sourced, e.g. extras.zsh)
     └── README.md
 
 your project repos (anywhere)
@@ -67,9 +66,11 @@ your project repos (anywhere)
 
 ## How activation works
 
-**direnv path (primary):** `cd` into a project repo → the one-line `.envrc` shim `source_env`s your workspace repo's project envrc → `use flake "$NIX_WORKSPACE_ROOT#<attr>"` loads the devShell (cached by nix-direnv, near-instant after first load) → `hooks.zsh` sources the project's `*.zsh` extras and prints the version banner (once per session per project). Extras re-source whenever you enter a project or edit their files — the project you're in is always authoritative, and edits apply on the next prompt — so they must be idempotent: aliases and function definitions only, no one-shot side effects. Leaving the directory unloads the env; run `versions` anytime to reprint the banner.
+**direnv path (primary):** `cd` into a project repo → the one-line `.envrc` shim `source_env`s your workspace repo's project envrc → `use flake "$NIX_WORKSPACE_ROOT#<attr>"` loads the devShell (cached by nix-direnv, near-instant after first load) → `hooks.zsh` sources the project's `*.zsh` extras and prints the version banner (once per session per project). Extras re-source whenever you enter a project or edit their files, and edits apply on the next prompt, so they must be idempotent: aliases and function definitions only, no one-shot side effects. The aliases and functions a project's extras create are removed when you switch to another project or leave, so the project you're in is always authoritative. Leaving the directory unloads the env; run `versions` anytime to reprint the banner.
 
-**Manual fallback:** `nix develop <workspace>#<attr>` prints the banner and execs into zsh with `ZDOTDIR` pointing at the project's config (which re-sources your global zsh setup and the project extras). Non-interactive runs (`nix develop --command ...`) skip banner and exec entirely.
+**Trust:** `direnv allow` on a project's one-line shim trusts what it sources, which is your whole workspace repo. Later changes there (the envrc, the devShell, the `*.zsh` extras) take effect after a pull without a new `direnv allow`, so treat write access to the workspace repo accordingly.
+
+**Manual fallback:** `nix develop <workspace>#<attr> -c zsh` starts zsh inside the devShell. Your zsh config loads hooks.zsh as usual, and the devShell exports `WS_ZSH_DIR` pointing at a store copy of the project directory, so the extras load and the banner prints once. A plain `nix develop` gives bash with the packages and no extras.
 
 ## Anatomy of a project envrc
 
@@ -78,51 +79,32 @@ Each project's envrc in your workspace repo follows the same five-line skeleton 
 ```bash
 export WS_PROJECT_ROOT="$OLDPWD"
 
-NIX_WORKSPACE_ROOT="${NIX_WORKSPACE_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
-export NIX_WORKSPACE_ROOT
+export NIX_WORKSPACE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 use flake "$NIX_WORKSPACE_ROOT#myproject"
 
 export WS_ZSH_DIR="$NIX_WORKSPACE_ROOT/myproject"
-export KUBECONFIG="$WS_PROJECT_ROOT/.kube/config"   # dynamic exports last
+export KUBECONFIG="$WS_PROJECT_ROOT/.kube/config"   # dynamic exports
+
+personal="$HOME/.config/nix-workspace/$(basename "$NIX_WORKSPACE_ROOT")/myproject.envrc"
+watch_file "$personal"
+source_env_if_exists "$personal"                    # personal values, last
 ```
 
 Line by line:
 
 1. **`WS_PROJECT_ROOT="$OLDPWD"` — first, always.** direnv evaluates the shim `.envrc` in the project repo, then `source_env` pushd's into this file's directory — so here, `$PWD` is the *workspace* project dir, not the project repo. `$OLDPWD` still holds the project repo at this moment; capture it before anything else changes directories. Every project-anchored export hangs off it.
-2. **`NIX_WORKSPACE_ROOT` self-location fallback.** Normally hooks.zsh exports this, but direnv can run where your zsh hooks never loaded (editor direnv plugins, `direnv exec` in scripts). The `${VAR:-...}` form keeps the existing value when present and derives it from this file's own path otherwise — so the workspace path stays hardcoded in exactly one place: the project shim.
+2. **`NIX_WORKSPACE_ROOT` self-location, always.** Derived from this file's own path, never taken from the environment: a value inherited from another workspace's hooks.zsh would otherwise point this project at the wrong flake. The workspace path stays hardcoded in exactly one place: the project shim.
 3. **`use flake`** loads the devShell (cached by nix-direnv).
 4. **`WS_ZSH_DIR`** tells hooks.zsh where to find this project's `*.zsh` extras.
-5. **Dynamic exports** go last, anchored to `$WS_PROJECT_ROOT`. Static vars belong in shell.nix's `env` argument instead; never export `NIX_SHELL_NAME` here — the devShell sets it.
+5. **Dynamic exports**, anchored to `$WS_PROJECT_ROOT`. Static vars belong in shell.nix's `env` argument instead; never export `NIX_SHELL_NAME` here — the devShell sets it. Gitignore any project-local directory you point at (e.g. `.kube/`).
+6. **Personal file**, optional and outside the repo, for values that must never be committed (accounts, hosts). `watch_file` makes one created later load without `direnv reload`.
 
 ## Nested project repos and `.envrc.local`
 
-The workspace-repo envrc above (`WS_PROJECT_ROOT`, `use flake`, `WS_ZSH_DIR`) lives in your *workspace* repo and is what a project's one-line shim `.envrc` sources. It's not the only `.envrc` a project can have.
+direnv trusts each `.envrc` by its own path and content, so a nested `.envrc` in a project subdirectory is blocked until you `direnv allow` it, even when the parent is allowed. Read it first: `direnv allow` runs arbitrary shell.
 
-direnv trusts each `.envrc` file individually, by directory — trust is not inherited from a parent. If a project repo contains its own nested subdirectory that also carries a `.envrc` (for a subproject, a sub-package, a vendored tool directory — anything with its own tooling needs), direnv evaluates and blocks *that* file separately the first time you `cd` into it, even though the parent directory's `.envrc` is already allowed:
-
-```
-direnv: error /path/to/project/subdir/.envrc is blocked. Run `direnv allow` to approve its content
-```
-
-This is expected, not a framework bug — it's direnv's security model working as designed, and it's worth understanding before you `direnv allow` a file you didn't write yourself: read it first, since `direnv allow` executes arbitrary shell.
-
-If you're architecting a project repo (or a subdirectory within one) that wants its own checked-in, team-shared env vars — separate from the workspace repo's per-project envrc — with a personal escape hatch for anyone who needs a different value locally, the convention is:
-
-```bash
-# Repo-constant values, team-shared and checked in. Set outright, not with
-# a ${VAR:-default} fallback — a default loses to a stale value some other
-# tool or shell profile already exported, silently. Setting it outright
-# means this file's value always wins unless something after it overrides
-# it on purpose.
-export SOME_TEAM_CONSTANT="value"
-
-# Sourced last so a personal override always wins. Gitignored — never
-# commit .envrc.local itself, only this line that loads it.
-source_env_if_exists .envrc.local
-```
-
-`.envrc.local` should be in the directory's `.gitignore`. Anyone who needs a different value for themselves adds it there — nothing about the checked-in `.envrc` needs to change, and nobody else's environment is affected. `source_env_if_exists` is in direnv's standard library (its documented example uses `.envrc.private`; the filename is a convention). A file loaded this way is not checked by direnv's security framework, so `.envrc.local` runs without its own `direnv allow`. This composes fine with `use flake` and the workspace-repo conventions above, whether the `.envrc` that loads `.envrc.local` is the project's top-level one or one nested in a subdirectory.
+For a personal override in a checked-in `.envrc`, end it with `source_env_if_exists .envrc.local` and gitignore `.envrc.local` (see direnv's [stdlib](https://direnv.net/man/direnv-stdlib.1.html)). A file loaded this way is not checked by direnv's security framework, and gitignore does not stop someone committing it: after a pull, `git ls-files .envrc.local` should print nothing.
 
 ## The stable API
 
@@ -134,26 +116,26 @@ mkWorkspaceShell = framework.lib.mkWorkspaceShell { inherit pkgs common; };
 
 mkWorkspaceShell {
   name = "myproject";          # becomes $NIX_SHELL_NAME (prompt marker key)
-  zdotdir = ./.;               # project dir; ZDOTDIR for the manual fallback
+  zdotdir = ./.;               # project dir; its *.zsh extras load on the manual path
   greeting = "🚀 ...";         # banner headline
   packages = with pkgs; [ ];   # project-specific packages
   env = { };                   # static env vars (strings/bools/ints only — passed through
                                #   mkDerivation's own `env`, so any collision with a real
-                               #   derivation attribute throws, not just packages, shellHook,
-                               #   NIX_SHELL_NAME, NIX_WS_FRAMEWORK_HOOKS)
+                               #   derivation attribute throws: name, shellHook,
+                               #   NIX_SHELL_NAME, NIX_WS_FRAMEWORK_HOOKS, WS_ZSH_DIR)
   versionChecks = [            # rendered by the generated `versions` command
     { label = "Git:      "; command = "git --version"; }
   ];
 }
 ```
 
-The devShell ↔ hooks.zsh contract: the shell provides `NIX_SHELL_NAME` (drives the prompt marker) and a `versions` executable (the banner); the envrc exports `WS_ZSH_DIR` (where hooks.zsh finds `*.zsh` extras to source).
+The devShell ↔ hooks.zsh contract: the shell provides `NIX_SHELL_NAME` (drives the prompt marker), a `versions` executable (the banner), and a default `WS_ZSH_DIR` (the store copy of `zdotdir`, used on the manual path); the envrc exports `WS_ZSH_DIR` with the live path (where hooks.zsh finds `*.zsh` extras to source).
 
 ## Conventions that make this work
 
 - **Flake source = git tree**: `git add` new files before `nix develop`/`use flake` can see them
 - **Env var placement**: static vars → `env` argument; dynamic/project-anchored vars → the envrc (which captures the project repo root as `WS_PROJECT_ROOT` from `$OLDPWD` — inside a `source_env`'d file, `$PWD` is the envrc's own directory, not the project)
-- **Secrets and personal config** (accounts, tokens, hostnames) stay in `$HOME` files, never in the workspace repo; `extras.zsh` should be team-shareable. This is mechanical, not just hygiene: `zdotdir = ./.` copies the whole project directory into the Nix store, which is **world-readable on multi-user Nix installs** — any file in a project dir becomes readable by every local user once the shell evaluates
+- **Secrets and personal config** (accounts, tokens, hostnames) stay in `$HOME` files, never in the workspace repo; `extras.zsh` should be team-shareable. This is mechanical, not just hygiene: evaluating the flake copies every tracked file of the workspace repo into the Nix store, which is **world-readable on multi-user Nix installs** — any committed file becomes readable by every local user once a shell evaluates. Use the envrc's personal file for such values
 - **devShell attr names can't contain dots**: directory `my.project` → attr `my-project`
 - **hooks.zsh is generated, not hand-edited**: the canonical copy lives in this repo; your workspace holds a byte-identical copy (it must exist at a stable path for `~/.zshrc`, and it self-locates your repo). `nix run .#sync-hooks` regenerates it from the rev pinned in your `flake.lock`, so hooks and library never skew. Every devShell also exports `NIX_WS_FRAMEWORK_HOOKS` (the canonical file at the locked rev), and hooks.zsh warns once per session if your copy differs — so you'll know when an update touched the hooks
 
@@ -168,15 +150,16 @@ exec zsh                      # pick up the refreshed hooks in your current term
 
 ## Known limitations
 
-- **The prompt marker assumes a static `PROMPT`.** hooks.zsh captures the base prompt once, on first render, then inserts the marker (`nix-shell ❄︎` before `%c` for themes like robbyrussell, a prepended `❄︎ <name>` otherwise). Themes that rewrite `PROMPT` on every precmd — powerlevel10k, some starship setups — will clobber the marker or be frozen by the captured copy. Static-PROMPT themes (robbyrussell, agnoster and most oh-my-zsh themes) work as intended. A p10k segment driven by `$NIX_SHELL_NAME` would be the native alternative for those setups.
+- **The prompt marker works best with a static `PROMPT`.** hooks.zsh inserts the marker (`nix-shell ❄︎` before `%c` for themes like robbyrussell, a prepended `❄︎ <name>` otherwise) and keeps later changes to `PROMPT`, such as a virtualenv prefix. Themes that rebuild `PROMPT` on every precmd — powerlevel10k, some starship setups — can race the marker depending on hook order. A p10k segment driven by `$NIX_SHELL_NAME` is the native alternative for those setups.
 - **Only the first `%c` gets the marker.** A theme with multiple `%c` occurrences sees the insertion once.
-- **Aliases persist after you leave a project.** direnv unloads env vars on exit, but zsh has no unload channel for aliases and functions, so the last-entered project's definitions remain in a shell that's outside every project (`exec zsh` resets). *Inside* a project you always have that project's own definitions — extras re-source on entry. True unload is a tracked investigation, not a current feature.
+- **Unload covers only what extras created.** Aliases (regular, global, suffix) and functions that a project's extras define are removed when you switch or leave. A name that already existed, for example from your own zsh config, is left alone even if extras redefined it, and such a pre-existing alias can still break a same-named function in extras. Variables set in extras need `typeset -g` (they are sourced inside a function) and are not unloaded.
+- **`SHELL` stays bash on the manual path.** Under `nix develop ... -c zsh`, `SHELL` is nix's bash, so tmux, editor terminals and `:sh` start bash. Use `nix develop .#<attr> -c env SHELL="$(command -v zsh)" zsh` if that matters.
 
 ## Testing
 
 `make test` runs everything CI runs: `make check` (the pure suite below) and `make integration` (`tests/integration.sh` — template onboarding and a direnv end-to-end test, which need a real Nix daemon).
 
-`nix flake check` runs the regression suite (`tests/checks.nix`): API-contract tests for `mkWorkspaceShell`, behavioral tests for hooks.zsh in headless zsh (prompt marker, extras sourcing, drift alert), banner rendering, and syntax checks. The flake's `nixpkgs` input exists only for these checks; the library always takes `pkgs` from your flake, and you can add `inputs.framework.inputs.nixpkgs.follows = "nixpkgs"` to keep a single nixpkgs in your lock.
+`nix flake check` runs the regression suite (`tests/checks.nix`): API-contract tests for `mkWorkspaceShell`, behavioral tests for hooks.zsh in headless zsh (prompt marker, extras sourcing, drift alert), banner rendering, and syntax checks. The flake's `nixpkgs` input exists only for these checks; the library always takes `pkgs` from your flake, and the workspace template sets `framework.inputs.nixpkgs.follows = "nixpkgs"` to keep a single nixpkgs in your lock.
 
 ## License
 

@@ -5,11 +5,13 @@
     # Pin to a specific rev for reproducibility (nix flake update to bump).
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
     framework.url = "github:midden-lab/nix-workspace-framework";
+    # The framework's own nixpkgs only feeds its test suite; share ours.
+    framework.inputs.nixpkgs.follows = "nixpkgs";
   };
 
   outputs = { self, nixpkgs, framework }:
     let
-      systems = [ "aarch64-darwin" "x86_64-darwin" "aarch64-linux" "x86_64-linux" ];
+      systems = [ "aarch64-darwin" "aarch64-linux" "x86_64-linux" ];
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system:
         f (import nixpkgs { inherit system; config.allowUnfree = true; }));
     in
