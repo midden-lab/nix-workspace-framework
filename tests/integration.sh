@@ -31,6 +31,14 @@ nix run .#sync-hooks
 cmp "$repo/hooks.zsh" hooks.zsh || fail "synced hooks.zsh differs from the canonical copy"
 git add hooks.zsh
 
+log "scaffold evaluates on every listed system"
+# Lock the scaffold's nixpkgs to the framework's own locked rev so this
+# check is deterministic, then evaluate (no builds) for all systems.
+rev=$(sed -n '/"nixpkgs": {/,/"rev"/s/.*"rev": "\([0-9a-f]*\)".*/\1/p' "$repo/flake.lock" | head -1)
+[ -n "$rev" ] || fail "could not read the framework's locked nixpkgs rev"
+nix flake lock --override-input nixpkgs "github:NixOS/nixpkgs/$rev"
+nix flake check --all-systems --no-build
+
 log "example devShell: banner, NIX_SHELL_NAME, canonical hooks export"
 out=$(nix develop .#example --command versions)
 grep -F "Example Environment Loaded" <<<"$out" >/dev/null \
