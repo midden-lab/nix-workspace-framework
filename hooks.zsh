@@ -36,8 +36,11 @@ fi
 # it as one column, and the width mismatch breaks the prompt line on
 # redraw.
 _nix_marker_char=$'❄︎'
-_nix_base_prompt=""
+# typeset -g keeps the saved base across a re-source inside a project, so
+# the marker never gets captured into it (which would double it).
+typeset -g _nix_base_prompt=${_nix_base_prompt-}
 _nix_direnv_prompt() {
+  setopt localoptions unset   # i.e. not nounset
   if [[ -z "$_nix_base_prompt" ]]; then
     _nix_base_prompt="$PROMPT"
   fi
@@ -82,8 +85,10 @@ _ws_extras_signature() {
   REPLY="$out"
 }
 
+# ${var-} forms keep this hook safe under `setopt nounset` without
+# localoptions, which would also revert options set by sourced extras.
 _direnv_ws_extras() {
-  if [[ -z "$WS_ZSH_DIR" || ! -d "$WS_ZSH_DIR" ]]; then
+  if [[ -z "${WS_ZSH_DIR-}" || ! -d "${WS_ZSH_DIR-}" ]]; then
     _ws_extras_dir=""   # left the project: next entry re-sources
     return 0
   fi
@@ -98,17 +103,17 @@ _direnv_ws_extras() {
     done
   fi
 
-  [[ -n "${_ws_banner_shown[$WS_ZSH_DIR]}" ]] && return 0
+  [[ -n "${_ws_banner_shown[$WS_ZSH_DIR]-}" ]] && return 0
   _ws_banner_shown[$WS_ZSH_DIR]=1
   (( $+commands[versions] )) && versions
 
   # Drift alert: the devShell exports the store path of the framework's
   # canonical hooks.zsh at the locked rev (NIX_WS_FRAMEWORK_HOOKS); warn
   # once per session when this workspace's copy differs.
-  if [[ -n "$NIX_WS_FRAMEWORK_HOOKS" && -r "$NIX_WS_FRAMEWORK_HOOKS" \
+  if [[ -n "${NIX_WS_FRAMEWORK_HOOKS-}" && -r "${NIX_WS_FRAMEWORK_HOOKS-}" \
         && -r "$NIX_WORKSPACE_ROOT/hooks.zsh" ]] \
      && ! cmp -s "$NIX_WS_FRAMEWORK_HOOKS" "$NIX_WORKSPACE_ROOT/hooks.zsh"; then
-    print -ru2 -- "hooks.zsh differs from the pinned framework — run: nix run $NIX_WORKSPACE_ROOT#sync-hooks"
+    print -ru2 -- "hooks.zsh differs from the pinned framework — run: (cd \"$NIX_WORKSPACE_ROOT\" && nix run .#sync-hooks)"
   fi
 }
 add-zsh-hook precmd _direnv_ws_extras

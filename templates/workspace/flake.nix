@@ -5,6 +5,8 @@
     # Pin to a specific rev for reproducibility (nix flake update to bump).
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
     framework.url = "github:midden-lab/nix-workspace-framework";
+    # The framework's own nixpkgs only feeds its test suite; share ours.
+    framework.inputs.nixpkgs.follows = "nixpkgs";
   };
 
   outputs = { self, nixpkgs, framework }:

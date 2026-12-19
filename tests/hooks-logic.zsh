@@ -93,8 +93,44 @@ _direnv_ws_extras 2> $TMPDIR/err2
 [[ ${_extras_c:-0} == 1 ]] || fail "extras not sourced for third workspace"
 grep -q "differs from the pinned framework" $TMPDIR/err2 \
   || fail "drift warning missing after local edit (stderr: $(<$TMPDIR/err2))"
+# The advice must run sync-hooks from the workspace root, not the current dir.
+grep -qF '(cd "' $TMPDIR/err2 \
+  || fail "drift advice does not cd into the workspace: $(<$TMPDIR/err2)"
 _direnv_ws_extras 2> $TMPDIR/err3
 [[ ! -s $TMPDIR/err3 ]] || fail "drift warning repeated within a session"
+
+# --- nounset: both hooks must survive `setopt nounset` ---
+# Outside a project (variables unset) ...
+( setopt nounset
+  unset NIX_SHELL_NAME WS_ZSH_DIR NIX_WS_FRAMEWORK_HOOKS
+  _nix_direnv_prompt && _direnv_ws_extras ) 2> $TMPDIR/err4 \
+  || fail "hooks fail under nounset outside a project: $(<$TMPDIR/err4)"
+# ... and inside a fresh project, taking the banner and drift paths, with
+# and without the framework hooks export.
+projd=$TMPDIR/projd; mkdir -p $projd; print -r -- ':' > $projd/d.zsh
+( setopt nounset
+  NIX_SHELL_NAME=proj WS_ZSH_DIR=$projd NIX_WS_FRAMEWORK_HOOKS=$CANONICAL
+  _nix_direnv_prompt && _direnv_ws_extras ) 2> $TMPDIR/err5 \
+  || fail "hooks fail under nounset in a project: $(<$TMPDIR/err5)"
+( setopt nounset
+  unset NIX_WS_FRAMEWORK_HOOKS; NIX_SHELL_NAME=proj WS_ZSH_DIR=$projd
+  _nix_direnv_prompt && _direnv_ws_extras ) 2> $TMPDIR/err6 \
+  || fail "hooks fail under nounset without the hooks export: $(<$TMPDIR/err6)"
+
+# --- re-sourcing hooks.zsh inside a project keeps a single marker ---
+base='%c > '
+PROMPT=$base
+_nix_base_prompt=""
+NIX_SHELL_NAME=proj
+_nix_direnv_prompt
+source $ws/hooks.zsh
+_nix_direnv_prompt
+_nix_direnv_prompt
+[[ $PROMPT == "nix-shell ${_nix_marker_char} %c > " ]] \
+  || fail "marker doubled after re-source: got '$PROMPT'"
+NIX_SHELL_NAME=""
+_nix_direnv_prompt
+[[ $PROMPT == "$base" ]] || fail "base lost after re-source: got '$PROMPT'"
 
 # --- missing direnv: sourcing must warn, not die with command-not-found ---
 zshbin=${commands[zsh]}
