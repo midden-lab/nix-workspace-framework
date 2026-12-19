@@ -45,6 +45,38 @@ NIX_SHELL_NAME=""
 _nix_direnv_prompt
 [[ $PROMPT == "$base" ]] || fail "%c-less base not restored: got '$PROMPT'"
 
+# --- prompt marker: later PROMPT changes are kept (venv-style prefix) ---
+base='%c > '
+PROMPT=$base
+NIX_SHELL_NAME=proj
+_nix_direnv_prompt
+PROMPT="(venv) $PROMPT"          # something else prefixes the live prompt
+_nix_direnv_prompt
+[[ $PROMPT == "(venv) nix-shell ${_nix_marker_char} %c > " ]] \
+  || fail "venv prefix lost or marker doubled: got '$PROMPT'"
+NIX_SHELL_NAME=""
+_nix_direnv_prompt
+[[ $PROMPT == "(venv) %c > " ]] || fail "venv prefix lost on leaving: got '$PROMPT'"
+
+# --- prompt marker: a restored PROMPT carrying another project's marker ---
+base='u@h > '
+PROMPT=$base
+NIX_SHELL_NAME=A
+_nix_direnv_prompt
+saved=$PROMPT                    # a venv saves this when activated in A
+PROMPT="(venv) $PROMPT"
+_nix_direnv_prompt
+NIX_SHELL_NAME=""
+_nix_direnv_prompt               # leave A
+PROMPT=$saved                    # deactivate restores the A-marked prompt
+NIX_SHELL_NAME=B
+_nix_direnv_prompt
+[[ $PROMPT == "%B%F{cyan}${_nix_marker_char} B%f%b u@h > " ]] \
+  || fail "stale marker from A after deactivate: got '$PROMPT'"
+NIX_SHELL_NAME=""
+_nix_direnv_prompt
+[[ $PROMPT == "$base" ]] || fail "base not restored after deactivate: got '$PROMPT'"
+
 # --- extras: no-op without WS_ZSH_DIR ---
 WS_ZSH_DIR=""
 _direnv_ws_extras || fail "no-op call failed without WS_ZSH_DIR"

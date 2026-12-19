@@ -28,21 +28,40 @@ fi
 # Nix prompt marker, shown when a Nix env is active. Themes whose PROMPT
 # contains %c (e.g. robbyrussell) get "nix-shell ❄ " inserted before the
 # directory name; themes without %c (e.g. agnoster, powerline styles) get
-# a "❄ <name>" marker prepended instead. Saves the base prompt once so it
-# never accumulates on repeated renders.
+# a "❄ <name>" marker prepended instead.
+#
+# The hook remembers the PROMPT it last set. If PROMPT differs at the next
+# render, something else changed it (a venv prefix, a theme switch): that
+# value, minus any marker this hook inserted, becomes the new base. So
+# later changes are kept rather than overwritten by a frozen copy, and the
+# marker never accumulates.
 #
 # The snowflake carries VS15 (U+FE0E, text presentation): some terminals
 # (e.g. Ghostty) otherwise render bare U+2744 emoji-wide while zsh counts
 # it as one column, and the width mismatch breaks the prompt line on
 # redraw.
 _nix_marker_char=$'❄︎'
-# typeset -g keeps the saved base across a re-source inside a project, so
-# the marker never gets captured into it (which would double it).
-typeset -g _nix_base_prompt=${_nix_base_prompt-}
+# typeset -g keeps both across a re-source inside a project.
+typeset -g _nix_base_prompt=${_nix_base_prompt-} _nix_last_prompt=${_nix_last_prompt-}
+
+# $1 without any marker this hook inserts, in REPLY. Matches by pattern,
+# not by the current project name: a venv may restore a PROMPT saved
+# while another project was active.
+_nix_strip_marker() {
+  local p=$1 pre="%B%F{cyan}${_nix_marker_char} "
+  p=${p//"nix-shell ${_nix_marker_char} %c"/%c}
+  while [[ $p == "$pre"*"%f%b "* ]]; do
+    p=${p#"$pre"*"%f%b "}
+  done
+  REPLY=$p
+}
+
 _nix_direnv_prompt() {
   setopt localoptions unset   # i.e. not nounset
-  if [[ -z "$_nix_base_prompt" ]]; then
-    _nix_base_prompt="$PROMPT"
+  local REPLY
+  if [[ "$PROMPT" != "$_nix_last_prompt" ]]; then
+    _nix_strip_marker "$PROMPT"
+    _nix_base_prompt=$REPLY
   fi
   if [[ -n "$NIX_SHELL_NAME" ]]; then
     if [[ "$_nix_base_prompt" == *%c* ]]; then
@@ -53,6 +72,7 @@ _nix_direnv_prompt() {
   else
     PROMPT="$_nix_base_prompt"
   fi
+  _nix_last_prompt=$PROMPT
 }
 add-zsh-hook precmd _nix_direnv_prompt
 
