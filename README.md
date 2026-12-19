@@ -6,6 +6,34 @@ Declarative, per-project development environments using Nix flakes, direnv, and 
 
 The framework is intentionally small: one Nix function (`mkWorkspaceShell`), one zsh integration file (`hooks.zsh`), and a set of conventions. Your actual environments live in a **private workspace repo** that consumes this framework as a flake input — your project definitions, env vars, and aliases never need to be public.
 
+## Purpose and isolation model
+
+The goal is that a machine carries almost no environment configuration of its own. Everything a project needs lives in one place, the private workspace repo, under version control. The machine only needs a short, fixed setup to reach it.
+
+Each project gets a **semi-isolated** environment. It is isolated at the level of tools and shell state, not as a security boundary:
+
+| Isolated per project | Shared across projects and the machine |
+| --- | --- |
+| `PATH` entries for the devShell's packages, at the versions pinned in `flake.lock` | `$HOME` and everything in it: dotfiles, caches, credential stores |
+| Environment variables from the devShell's `env` and the project envrc, unloaded when you leave | The Nix store, which is world-readable on multi-user installs |
+| Aliases and functions from the project's `*.zsh` extras, removed when you leave or switch | Your own zsh configuration and anything it puts on `PATH` |
+| The prompt marker and banner | Tools installed outside Nix, and the Nix profile's machine-wide tools |
+
+Processes started inside a project can still read and write anything your user can. Tools that keep per-user state (cloud CLIs, AI coding agents, Kubernetes) are isolated only if the envrc points them at a per-project config location, for example `KUBECONFIG="$WS_PROJECT_ROOT/.kube/config"` or a tool's config-dir variable. That pattern is the workspace's job; the framework provides the envrc hook for it.
+
+### The device contract
+
+A machine needs exactly these steps ([Quick start](#quick-start) walks through 2 to 4):
+
+1. Nix with flakes, and Nix's shell loader active. The installer adds the loader to `/etc/zshrc`; a macOS update can remove it, and hooks.zsh warns when `direnv` is then missing from `PATH`. Add the loader to `~/.zshrc`, above the hooks line, if that happens.
+2. direnv and nix-direnv in the Nix profile, and `~/.config/direnv/direnvrc` sourcing nix-direnv.
+3. One `source <workspace>/hooks.zsh` line in `~/.zshrc`.
+4. A one-line `.envrc` shim per project repo.
+
+Anything else a workspace needs on the machine should be declared in the workspace repo and installed from it, for example machine-wide tools exposed as the workspace flake's `packages` and added to the Nix profile from it. A workspace that adds machine state beyond these steps should list every such item in its own README, so a new machine can be rebuilt from the repo and that list alone.
+
+Keep one source per tool. A second copy of a devShell tool installed outside Nix (by a system package manager, say) can shadow the devShell's copy whenever a shell init file prepends its directory after direnv has run (see [Known limitations](#known-limitations)).
+
 ## Quick start
 
 ```bash
@@ -153,6 +181,8 @@ exec zsh                      # pick up the refreshed hooks in your current term
 - **The prompt marker works best with a static `PROMPT`.** hooks.zsh inserts the marker (`nix-shell ❄︎` before `%c` for themes like robbyrussell, a prepended `❄︎ <name>` otherwise) and keeps later changes to `PROMPT`, such as a virtualenv prefix. Themes that rebuild `PROMPT` on every precmd — powerlevel10k, some starship setups — can race the marker depending on hook order. A p10k segment driven by `$NIX_SHELL_NAME` is the native alternative for those setups.
 - **Only the first `%c` gets the marker.** A theme with multiple `%c` occurrences sees the insertion once.
 - **Unload covers only what extras created.** Aliases (regular, global, suffix) and functions that a project's extras define are removed when you switch or leave. A name that already existed, for example from your own zsh config, is left alone even if extras redefined it, and such a pre-existing alias can still break a same-named function in extras. Variables set in extras need `typeset -g` (they are sourced inside a function) and are not unloaded.
+- **Isolation is not a sandbox.** Project shells change tools and shell state; they do not restrict what a process can read or write. See [Purpose and isolation model](#purpose-and-isolation-model).
+- **`PATH` order is only as good as your shell init.** direnv puts the devShell's packages first when it loads. A shell started from inside a project inherits that `PATH`, but if its init files prepend another directory (a package manager's shellenv, a hand-added `PATH` line), tools in that directory win over the devShell's copies. Keep one source per tool, or keep such lines out of interactive init.
 - **`SHELL` stays bash on the manual path.** Under `nix develop ... -c zsh`, `SHELL` is nix's bash, so tmux, editor terminals and `:sh` start bash. Use `nix develop .#<attr> -c env SHELL="$(command -v zsh)" zsh` if that matters.
 
 ## Testing

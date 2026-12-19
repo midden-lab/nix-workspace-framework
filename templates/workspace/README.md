@@ -4,12 +4,16 @@ Private, per-project development environments built on [nix-workspace-framework]
 
 Each directory here defines one project's devShell. Project repos contain only a one-line `.envrc` shim pointing back at this repo — all environment logic lives here.
 
+Each project shell is semi-isolated: its tools, env vars, aliases and functions switch on when you `cd` in and off when you leave; `$HOME`, credentials and anything installed outside Nix stay shared. The machine needs only the setup below; everything else is declared in this repo.
+
 ## Setup (new machine)
 
 1. Nix with `experimental-features = nix-command flakes`; direnv + nix-direnv
 2. If `hooks.zsh` doesn't exist yet (fresh scaffold): `git add . && nix run .#sync-hooks`, then commit it
 3. Add to `~/.zshrc` (after your prompt/oh-my-zsh setup): `source <this repo>/hooks.zsh`
 4. Per project repo: `echo 'source_env <this repo>/<project>/envrc' > .envrc && direnv allow`
+
+Machine state beyond these steps (tools in the Nix profile, links, dotfile lines): list each item here, with the command that creates it, so a new machine can be rebuilt from this repo and this list.
 
 ## Adding a project
 
