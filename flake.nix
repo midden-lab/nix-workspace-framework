@@ -25,6 +25,10 @@
           echo "sync-hooks: run this from the workspace repo root (no flake.nix here)" >&2
           exit 1
         fi
+        # Show what changes before it takes effect in new shells.
+        if [ -f ./hooks.zsh ] && ! ${pkgs.diffutils}/bin/cmp -s ${./hooks.zsh} ./hooks.zsh; then
+          ${pkgs.diffutils}/bin/diff -u ./hooks.zsh ${./hooks.zsh} || true
+        fi
         install -m 644 ${./hooks.zsh} ./hooks.zsh
         echo "hooks.zsh synced from the pinned framework — review and commit it."
       ''}";

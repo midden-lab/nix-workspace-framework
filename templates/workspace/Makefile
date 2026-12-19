@@ -15,7 +15,8 @@ update-framework:  ## Update framework input, re-sync hooks.zsh, and validate
 	nix flake update framework
 	nix run .#sync-hooks
 	nix flake check
-	@echo "\nFramework updated and hooks.zsh synchronized."
+	@git --no-pager diff --stat -- flake.lock hooks.zsh
+	@echo "\nFramework updated and hooks.zsh synchronized. Review the diff above, then commit."
 
 sync-hooks:  ## Regenerate ./hooks.zsh from the currently pinned framework
 	nix run .#sync-hooks

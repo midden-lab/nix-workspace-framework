@@ -31,6 +31,12 @@ nix run .#sync-hooks
 cmp "$repo/hooks.zsh" hooks.zsh || fail "synced hooks.zsh differs from the canonical copy"
 git add hooks.zsh
 
+log "sync-hooks shows the diff over a locally edited copy, then installs"
+printf '# local edit\n' >> hooks.zsh
+out=$(nix run .#sync-hooks)
+grep -qxF -- '-# local edit' <<<"$out" || fail "sync-hooks did not show the diff: $out"
+cmp "$repo/hooks.zsh" hooks.zsh || fail "sync-hooks did not install after showing the diff"
+
 log "scaffold evaluates on every listed system"
 # Lock the scaffold's nixpkgs to the framework's own locked rev so this
 # check is deterministic, then evaluate (no builds) for all systems.
@@ -57,12 +63,13 @@ if command -v direnv >/dev/null; then
   trap 'rm -rf "$tmp" "$proj"' EXIT
   echo "source_env $tmp/example/envrc" > "$proj/.envrc"
   direnv allow "$proj/.envrc"
-  # Unset NIX_WORKSPACE_ROOT: if the invoking shell has a real workspace's
-  # hooks.zsh loaded, the scaffolded envrc's fallback would defer to it and
-  # point at the wrong repo. The test wants the self-location path.
-  vars=$(env -u NIX_WORKSPACE_ROOT direnv exec "$proj" sh -c 'echo "$NIX_SHELL_NAME|$WS_PROJECT_ROOT|$WS_ZSH_DIR"')
+  vars=$(direnv exec "$proj" sh -c 'echo "$NIX_SHELL_NAME|$WS_PROJECT_ROOT|$WS_ZSH_DIR"')
   [ "$vars" = "example|$proj|$tmp/example" ] \
     || fail "direnv env: expected 'example|$proj|$tmp/example', got '$vars'"
+  # A NIX_WORKSPACE_ROOT inherited from another workspace must not win.
+  vars=$(NIX_WORKSPACE_ROOT=/nonexistent/other-ws direnv exec "$proj" sh -c 'echo "$NIX_WORKSPACE_ROOT|$WS_ZSH_DIR"')
+  [ "$vars" = "$tmp|$tmp/example" ] \
+    || fail "inherited NIX_WORKSPACE_ROOT won: expected '$tmp|$tmp/example', got '$vars'"
 else
   echo "   direnv not on PATH — skipped"
 fi
