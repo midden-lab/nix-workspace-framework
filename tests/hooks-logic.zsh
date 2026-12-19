@@ -131,6 +131,24 @@ grep -qF '(cd "' $TMPDIR/err2 \
 _direnv_ws_extras 2> $TMPDIR/err3
 [[ ! -s $TMPDIR/err3 ]] || fail "drift warning repeated within a session"
 
+# --- banner: `versions` runs once per project per session ---
+vbin=$TMPDIR/vbin; mkdir -p $vbin
+print -r -- '#!/bin/sh
+echo "$WS_ZSH_DIR" >> "$VCOUNT"' > $vbin/versions
+chmod +x $vbin/versions
+export VCOUNT=$TMPDIR/vcount; : > $VCOUNT
+path=($vbin $path); rehash
+projg=$TMPDIR/projg projh=$TMPDIR/projh; mkdir -p $projg $projh
+print -r -- ':' > $projg/g.zsh; print -r -- ':' > $projh/h.zsh
+for d in $projg $projg $projg $projh $projg $projh; do
+  export WS_ZSH_DIR=$d
+  _direnv_ws_extras 2>/dev/null
+done
+[[ $(grep -c . $VCOUNT) == 2 ]] || fail "banner count: expected 2 (once per project), got $(grep -c . $VCOUNT)"
+[[ $(grep -cx -- "$projg" $VCOUNT) == 1 && $(grep -cx -- "$projh" $VCOUNT) == 1 ]] \
+  || fail "banner not once per project: $(<$VCOUNT)"
+path=(${path:#$vbin}); rehash
+
 # --- unload: switching projects drops the previous project's definitions ---
 # A's alias `tf` must not break B's function `tf` (or anything after it),
 # and leaving a project removes what its extras defined.
