@@ -47,6 +47,8 @@ name=$(nix develop .#example --command sh -c 'echo "$NIX_SHELL_NAME"')
 [ "$name" = "example" ] || fail "NIX_SHELL_NAME: expected 'example', got '$name'"
 nix develop .#example --command sh -c 'cmp -s "$NIX_WS_FRAMEWORK_HOOKS" '"$repo/hooks.zsh" \
   || fail "NIX_WS_FRAMEWORK_HOOKS does not match the canonical hooks.zsh"
+nix develop .#example --command sh -c 'test -f "$WS_ZSH_DIR/extras.zsh"' \
+  || fail "WS_ZSH_DIR from the devShell does not hold the project extras"
 
 log "direnv end-to-end"
 if command -v direnv >/dev/null; then

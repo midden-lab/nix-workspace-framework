@@ -1,7 +1,6 @@
 # Workspace-specific aliases and functions for example.
-# Sourced in both activation paths:
-#   direnv  → via the _direnv_ws_extras precmd hook in hooks.zsh
-#   manual  → via .zshrc (the ZDOTDIR entrypoint)
+# Sourced by hooks.zsh (the _direnv_ws_extras precmd hook) on both
+# activation paths: direnv, and `nix develop .#example -c zsh`.
 #
 # Re-sourced every time you enter the project and whenever this file
 # changes — keep it idempotent: aliases and function definitions only,
