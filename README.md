@@ -50,7 +50,7 @@ git init && git add .
 
 # 3. Materialize hooks.zsh from the pinned framework, then commit
 nix run .#sync-hooks
-git add hooks.zsh && git commit -m "Init workspace repo"
+git add hooks.zsh flake.lock && git commit -m "Init workspace repo"
 
 # 4. Wire up zsh (after your oh-my-zsh/prompt setup in ~/.zshrc)
 #    source ~/workspace/my-workspaces/hooks.zsh
@@ -60,7 +60,7 @@ cd ~/src/some-project
 echo 'source_env ~/workspace/my-workspaces/example/envrc' > .envrc
 direnv allow
 
-# 6. cd in — the environment activates, the banner prints once per session
+# 6. cd in — the environment activates, the banner prints once per project per shell session
 ```
 
 Prerequisites: Nix with `experimental-features = nix-command flakes`, [direnv](https://direnv.net) + [nix-direnv](https://github.com/nix-community/nix-direnv), zsh.
@@ -165,7 +165,7 @@ The devShell ↔ hooks.zsh contract: the shell provides `NIX_SHELL_NAME` (drives
 - **Env var placement**: static vars → `env` argument; dynamic/project-anchored vars → the envrc (which captures the project repo root as `WS_PROJECT_ROOT` from `$OLDPWD` — inside a `source_env`'d file, `$PWD` is the envrc's own directory, not the project)
 - **Secrets and personal config** (accounts, tokens, hostnames) stay in `$HOME` files, never in the workspace repo; `extras.zsh` should be team-shareable. This is mechanical, not just hygiene: evaluating the flake copies every tracked file of the workspace repo into the Nix store, which is **world-readable on multi-user Nix installs** — any committed file becomes readable by every local user once a shell evaluates. Use the envrc's personal file for such values
 - **devShell attr names can't contain dots**: directory `my.project` → attr `my-project`
-- **hooks.zsh is generated, not hand-edited**: the canonical copy lives in this repo; your workspace holds a byte-identical copy (it must exist at a stable path for `~/.zshrc`, and it self-locates your repo). `nix run .#sync-hooks` regenerates it from the rev pinned in your `flake.lock`, so hooks and library never skew. Every devShell also exports `NIX_WS_FRAMEWORK_HOOKS` (the canonical file at the locked rev), and hooks.zsh warns once per session if your copy differs — so you'll know when an update touched the hooks
+- **hooks.zsh is generated, not hand-edited**: the canonical copy lives in this repo; your workspace holds a byte-identical copy (it must exist at a stable path for `~/.zshrc`, and it self-locates your repo). `nix run .#sync-hooks` regenerates it from the rev pinned in your `flake.lock`, so hooks and library never skew. Every devShell also exports `NIX_WS_FRAMEWORK_HOOKS` (the canonical file at the locked rev), and hooks.zsh warns once per project per shell session if your copy differs — so you'll know when an update touched the hooks
 
 ## Updating
 

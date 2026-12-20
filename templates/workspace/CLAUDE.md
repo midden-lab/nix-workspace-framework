@@ -18,7 +18,7 @@ Each project shell is **semi-isolated**: its packages, env vars, aliases and fun
 
 - `flake.nix` — one devShell per project; inputs `nixpkgs` + `framework`, both pinned in `flake.lock`
 - `common.nix` — packages shared by every project's shell
-- `hooks.zsh` — GENERATED from the framework's canonical copy via `nix run .#sync-hooks`; never hand-edit it (project shells warn once per session when it drifts from the pinned framework)
+- `hooks.zsh` — GENERATED from the framework's canonical copy via `nix run .#sync-hooks`; never hand-edit it (project shells warn once per project per shell session when it drifts from the pinned framework)
 - `<project>/shell.nix` — declarative call: `{ pkgs, mkWorkspaceShell }: mkWorkspaceShell { name, zdotdir, greeting, packages, env, versionChecks }`
 - `<project>/envrc` — direnv logic: `WS_PROJECT_ROOT="$OLDPWD"` capture first, then `use flake "$NIX_WORKSPACE_ROOT#<attr>"`, `WS_ZSH_DIR`, and dynamic exports
 - `<project>/*.zsh` — team-shareable aliases and functions, e.g. `extras.zsh` (optional; every `*.zsh` is sourced)

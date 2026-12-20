@@ -9,7 +9,7 @@ Each project shell is semi-isolated: its tools, env vars, aliases and functions 
 ## Setup (new machine)
 
 1. Nix with `experimental-features = nix-command flakes`; direnv + nix-direnv
-2. If `hooks.zsh` doesn't exist yet (fresh scaffold): `git add . && nix run .#sync-hooks`, then commit it
+2. If `hooks.zsh` doesn't exist yet (fresh scaffold): `git add . && nix run .#sync-hooks`, then commit `hooks.zsh` and the `flake.lock` it creates
 3. Add to `~/.zshrc` (after your prompt/oh-my-zsh setup): `source <this repo>/hooks.zsh`
 4. Per project repo: `echo 'source_env <this repo>/<project>/envrc' > .envrc && direnv allow`
 
@@ -38,6 +38,6 @@ nix flake update nixpkgs     # bump pinned tool versions
 direnv reload                # refresh an active project's cache
 ```
 
-`hooks.zsh` is generated — never hand-edit it. Project shells warn once per session if it drifts from the pinned framework.
+`hooks.zsh` is generated — never hand-edit it. Project shells warn once per project per shell session if it drifts from the pinned framework.
 
 See the framework repo's README for the full architecture and conventions.
